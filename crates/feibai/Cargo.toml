@@ -10,6 +10,7 @@ path = "src/main.rs"
 [dependencies]
 feibai-core = { path = "../feibai-core" }
 feibai-pinyin = { path = "../feibai-pinyin" }
+feibai-japanese = { path = "../feibai-japanese" }
 feibai-ui = { path = "../feibai-ui" }
 wayland-client = "0.31"
 wayland-protocols-misc = { version = "0.3", features = ["client"] }

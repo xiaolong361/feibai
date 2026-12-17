@@ -1,4 +1,5 @@
 mod ibus;
+mod multilingual;
 mod popup;
 
 use wayland_client::protocol::{
@@ -27,6 +28,7 @@ use feibai_pinyin::PinyinEngine;
 use feibai_ui::Theme;
 
 use popup::PopupWindow;
+use multilingual::MultilingualEngine;
 
 pub struct State {
     im_manager: Option<ZwpInputMethodManagerV2>,
@@ -36,13 +38,14 @@ pub struct State {
     seat: Option<wl_seat::WlSeat>,
     compositor: Option<wl_compositor::WlCompositor>,
     shm: Option<wl_shm::WlShm>,
-    engine: PinyinEngine,
+    engine: MultilingualEngine,
     popup: PopupWindow,
     theme: Theme,
     serial: u32,
     active: bool,
     preedit_text: String,
     candidates: Vec<Candidate>,
+    selected_candidate: Option<usize>,
     xkb_context: xkbcommon::xkb::Context,
     xkb_state: Option<xkbcommon::xkb::State>,
     xkb_keymap: Option<xkbcommon::xkb::Keymap>,
@@ -66,6 +69,7 @@ impl State {
                     im.set_preedit_string(String::new(), 0, 0);
                     self.preedit_text.clear();
                     self.candidates.clear();
+                    self.selected_candidate = None;
                     self.popup.hide();
                     need_commit = true;
                     log_debug!("commit: {}", text);
@@ -78,8 +82,13 @@ impl State {
                     need_commit = true;
                     log_debug!("preedit: {}", text);
                 }
-                EngineAction::UpdateCandidates(candidates) => {
+                EngineAction::UpdateCandidates(candidates)
+                | EngineAction::UpdateSelectedCandidates(candidates, _) => {
                     self.candidates = candidates.clone();
+                    self.selected_candidate = match action {
+                        EngineAction::UpdateSelectedCandidates(_, selected) => Some(*selected),
+                        _ => None,
+                    };
                     self.update_popup(qh);
                     if !candidates.is_empty() && feibai_core::debug_enabled() {
                         let cands: Vec<String> = candidates.iter().take(9)
@@ -102,7 +111,7 @@ impl State {
             self.popup.hide();
         } else if let Some(shm) = &self.shm {
             let shm = shm.clone();
-            self.popup.show(&self.preedit_text, &self.candidates, 0, &shm, qh);
+            self.popup.show(&self.preedit_text, &self.candidates, self.selected_candidate, &shm, qh);
         }
     }
 }
@@ -242,6 +251,7 @@ impl Dispatch<ZwpInputMethodV2, ()> for State {
                 state.engine.reset();
                 state.preedit_text.clear();
                 state.candidates.clear();
+                state.selected_candidate = None;
                 im.grab_keyboard(qh, ());
 
                 // Create popup surface
@@ -256,6 +266,7 @@ impl Dispatch<ZwpInputMethodV2, ()> for State {
                 state.engine.reset();
                 state.preedit_text.clear();
                 state.candidates.clear();
+                state.selected_candidate = None;
                 state.popup.destroy();
                 state.forwarded_keys.clear();
             }
@@ -408,11 +419,16 @@ impl Dispatch<ZwpInputMethodKeyboardGrabV2, ()> for State {
                 // For key release: if we previously forwarded this key's press,
                 // forward the release too (so application stops repeat)
                 if !pressed && state.forwarded_keys.remove(&key) {
+                    // Shift release can also commit an unfinished composition.
+                    let actions = state.engine.process_key(&key_event);
+                    let non_forward: Vec<_> = actions.into_iter()
+                        .filter(|a| !matches!(a, EngineAction::Forward)).collect();
+                    if !non_forward.is_empty() {
+                        state.handle_engine_actions(non_forward, qh);
+                    }
                     if let (Some(vk), Some(_)) = (&state.virtual_keyboard, &state.vk_keymap_fd) {
                         vk.key(time, key, 0);
                     }
-                    // Still let engine see it (for shift tracking etc)
-                    state.engine.process_key(&key_event);
                     return;
                 }
 
@@ -456,7 +472,7 @@ impl Dispatch<ZwpInputMethodKeyboardGrabV2, ()> for State {
     }
 }
 
-fn load_engine() -> PinyinEngine {
+fn load_engine() -> MultilingualEngine {
     let feibai_dir = dirs::config_dir()
         .unwrap_or_else(|| dirs::home_dir().unwrap().join(".config"))
         .join("feibai");
@@ -533,7 +549,15 @@ fn load_engine() -> PinyinEngine {
         }
     }
 
-    engine
+    let japanese_paths = [
+        feibai_dir.join("feibai.ja.dict.tsv"),
+        std::path::PathBuf::from("data/dicts/feibai.ja.dict.tsv"),
+        std::path::PathBuf::from("/usr/share/feibai/dicts/feibai.ja.dict.tsv"),
+        std::path::PathBuf::from("/usr/local/share/feibai/dicts/feibai.ja.dict.tsv"),
+    ];
+    let japanese_path = japanese_paths.iter().find(|path| path.exists())
+        .cloned().unwrap_or_else(|| japanese_paths[0].clone());
+    MultilingualEngine::new(engine, japanese_path)
 }
 
 fn setup_logging() {
@@ -644,6 +668,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         active: false,
         preedit_text: String::new(),
         candidates: Vec::new(),
+        selected_candidate: None,
         xkb_context: xkbcommon::xkb::Context::new(xkbcommon::xkb::CONTEXT_NO_FLAGS),
         xkb_state: None,
         xkb_keymap: None,

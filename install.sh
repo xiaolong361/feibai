@@ -78,7 +78,7 @@ DICT_SOURCE="data/dicts"
 if [ ! -d "$DICT_SOURCE" ]; then
     DICT_SOURCE="/tmp/feibai-dicts"
     mkdir -p "$DICT_SOURCE"
-    for name in feibai.base.dict.yaml feibai.tech.dict.yaml feibai.extra.dict.yaml feibai.en.dict.yaml; do
+    for name in feibai.base.dict.yaml feibai.tech.dict.yaml feibai.extra.dict.yaml feibai.en.dict.yaml feibai.ja.dict.tsv MOZC-LICENSE.txt; do
         DICT_URL="https://github.com/$REPO/releases/latest/download/$name"
         if command -v curl &>/dev/null; then
             curl -fSL "$DICT_URL" -o "$DICT_SOURCE/$name"
@@ -116,11 +116,28 @@ merge_dict() {
     fi
 }
 
-for dict in "$DICT_SOURCE"/*.dict.yaml; do
+for dict in "$DICT_SOURCE"/*.dict.yaml "$DICT_SOURCE"/feibai.ja.dict.tsv; do
     name="$(basename "$dict")"
     if [ "$FORCE" = 1 ] || [ ! -f "$FEIBAI_DIR/$name" ]; then
         cp "$dict" "$FEIBAI_DIR/"
         echo "  installed $name"
+    elif [ "$name" = "feibai.ja.dict.tsv" ]; then
+        # The Japanese engine binary-searches this file, so keep merged entries
+        # sorted by reading and word while preserving existing costs.
+        tmp=$(mktemp "$FEIBAI_DIR/.feibai-ja.XXXXXX")
+        if LC_ALL=C sort -s -u -t $'\t' -k1,1 -k2,2 "$FEIBAI_DIR/$name" "$dict" > "$tmp"; then
+            if cmp -s "$FEIBAI_DIR/$name" "$tmp"; then
+                rm "$tmp"
+                echo "  $name: already up to date"
+            else
+                mv "$tmp" "$FEIBAI_DIR/$name"
+                echo "  $name: merged new entries"
+            fi
+        else
+            rm "$tmp"
+            echo "[feibai] Error: failed to merge $name" >&2
+            exit 1
+        fi
     else
         added=$(merge_dict "$dict" "$FEIBAI_DIR/$name")
         if [ "$added" -gt 0 ]; then
@@ -130,6 +147,7 @@ for dict in "$DICT_SOURCE"/*.dict.yaml; do
         fi
     fi
 done
+cp "$DICT_SOURCE/MOZC-LICENSE.txt" "$FEIBAI_DIR/MOZC-LICENSE.txt"
 
 # --- Runtime dependency check ---
 

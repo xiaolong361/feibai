@@ -83,7 +83,7 @@ impl PopupWindow {
         &mut self,
         preedit: &str,
         candidates: &[Candidate],
-        selected: usize,
+        selected: Option<usize>,
         shm: &wl_shm::WlShm,
         qh: &QueueHandle<State>,
     ) {

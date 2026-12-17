@@ -450,6 +450,7 @@ dependencies = [
  "calloop-wayland-source",
  "dirs",
  "feibai-core",
+ "feibai-japanese",
  "feibai-pinyin",
  "feibai-ui",
  "futures-lite",
@@ -469,6 +470,13 @@ name = "feibai-core"
 version = "0.3.4"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "feibai-japanese"
+version = "0.3.4"
+dependencies = [
+ "feibai-core",
 ]
 
 [[package]]

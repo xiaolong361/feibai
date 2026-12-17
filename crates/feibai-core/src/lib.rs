@@ -31,6 +31,7 @@ pub enum EngineAction {
     Commit(String),
     UpdatePreedit(String),
     UpdateCandidates(Vec<Candidate>),
+    UpdateSelectedCandidates(Vec<Candidate>, usize),
     Forward,
     Noop,
 }
