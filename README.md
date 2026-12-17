@@ -1,15 +1,16 @@
 # 飞白 (feibai)
 
-轻量级 Linux 中文拼音输入法，Rust 编写，单一二进制，开箱即用。
+轻量级 Linux 中日英输入法，Rust 编写，单一二进制，开箱即用。
 
 ## 特性
 
 - **双模式运行** — Wayland 原生（input-method-v2）+ IBus（GNOME/KDE）
 - **整句输入** — Viterbi DP 分词，自动选择最优路径
+- **日语输入** — 罗马字转假名、基于 Mozc 开源词典的简易假名汉字转换（进程内纯 Rust 实现）
 - **用户词学习** — 选中计数 + 周期衰减，常用词自动靠前；上下文共现（bigram）参与排序
 - **9 种主题** — Light / Dark / Flat / Blue / Sakura / Ocean / Lavender / Tangerine / Mint（仅 Wayland 模式，IBus 使用系统候选窗）
 - **超轻量** — 单一 ~8MB 二进制，3 线程 async-io，无 tokio 依赖
-- **MIT 词库** — 35 万词条，无 GPL 污染
+- **MIT 中文词库** — 35 万词条，无 GPL 污染（日语词库许可另见词库来源说明）
 
 ## 架构
 
@@ -22,7 +23,8 @@ feibai (单一二进制)
 
 crates/
 ├── feibai-core/       # Engine trait, KeyEvent, EngineAction
-├── feibai-pinyin/     # 拼音引擎（分词、Viterbi、用户词）
+├── feibai-pinyin/     # 中文拼音引擎（分词、Viterbi、用户词）
+├── feibai-japanese/   # 日语罗马字、假名与简易汉字转换
 ├── feibai-ui/         # 共享 UI 渲染（cosmic-text + tiny-skia）
 └── feibai/            # 主 binary（Wayland + IBus frontend）
 ```
@@ -103,12 +105,19 @@ exec feibai
 | Escape | 清空输入 |
 | Backspace | 删除最后一个字符 |
 | Shift（单独按下释放） | 中/英切换 |
+| Ctrl+Shift+J | 中文和日语之间切换（在日语模式单独按 Shift 切换日/英） |
 | = / - 或 PageDown / PageUp | 翻页 |
 | ' | 拼音分隔符（如 xi'an） |
 
 `lue/lve`、`nue/nve` 均可输入，选词学习使用同一份计数；例如 `culue` 和 `culve` 都能查到“粗略”。原始拼音显示不变。
 
 连续输入中孤立的 `m/n` 不参与自动组句，避免 `zenm` 生成“怎呣”；仍保留正常词和前缀补全候选。单独的 `m/n` 音节照常可用，需要明确组合时可用分隔符，如 `zen'm`。
+
+日语模式下输入罗马字（例如 `nihongo`），按 Space 显示转换候选、继续按 Space
+循环候选，`+` / `-` 或左右方向键翻页，上下方向键逐项选择（可跨页），
+Enter 确认，1–9 直接选择；F7 转为片假名。切换语言时会先提交未完成的
+输入。日语词典在首次切换到日语时加载，可能有短暂延迟。初版采用简单词典分词，
+不包含 Mozc 的完整转换模型和日语用户学习，结果可能不如完整 Mozc。
 
 ## 配置
 
@@ -124,10 +133,13 @@ theme = "dark"   # light/dark/flat/blue/sakura/ocean/lavender/tangerine/mint
 - `feibai.extra.dict.yaml` — 扩展词库（互联网热词）
 - `feibai.tech.dict.yaml` — 技术词库
 - `feibai.en.dict.yaml` — 英文词库（Google 万词，混输）
+- `feibai.ja.dict.tsv` — 日语词库（根据 Mozc 开源词典生成，许可证见 `MOZC-LICENSE.txt`）
 - `user.dict.txt` — 用户词库（自动生成，选词后自动学习；格式 `拼音\t词\tc=次数 t=周`，旧格式自动迁移备份）
 - `user.bigram.txt` — 用户上下文共现计数（自动生成，前词→当前词的搭配记录）
 
 词库格式兼容 Rime YAML dict 格式。详见 [data/dicts/SOURCES.md](data/dicts/SOURCES.md)。
+日语词库为独立的 TSV 格式，安装更新时按读音排序合并。发布预编译版本时，
+需将 `feibai.ja.dict.tsv` 和 `MOZC-LICENSE.txt` 与其他词库一起上传为 release 资源。
 
 ### 同步用户词库到仓库
 
@@ -195,4 +207,4 @@ python3 -m unittest discover -s tools -p 'test_*.py'
 
 ## License
 
-MIT
+项目代码采用 MIT；词库许可见 [data/dicts/SOURCES.md](data/dicts/SOURCES.md)。

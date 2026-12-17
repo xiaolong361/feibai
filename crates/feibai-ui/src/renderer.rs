@@ -243,7 +243,7 @@ impl CandidateRenderer {
         &mut self,
         preedit: &str,
         candidates: &[Candidate],
-        _selected: usize,
+        selected: Option<usize>,
     ) -> Option<RenderedFrame> {
         if candidates.is_empty() && preedit.is_empty() {
             return None;
@@ -389,7 +389,21 @@ impl CandidateRenderer {
 
             // Render each candidate using pre-measured buffers
             let mut x_offset = pad_h as i32;
-            for (idx_buf, idx_w, cand_buf, cand_w) in &cand_buffers {
+            for (i, (idx_buf, idx_w, cand_buf, cand_w)) in cand_buffers.iter().enumerate() {
+                if selected == Some(i) {
+                    let mut highlight = Paint::default();
+                    highlight.set_color_rgba8(
+                        cfg.index_color[1], cfg.index_color[2], cfg.index_color[3], 55,
+                    );
+                    if let Some(rect) = tiny_skia::Rect::from_xywh(
+                        x_offset as f32 - 2.0,
+                        y_offset as f32,
+                        idx_w + cand_w + 4.0,
+                        cfg.line_height,
+                    ) {
+                        pixmap.fill_rect(rect, &highlight, Transform::identity(), None);
+                    }
+                }
                 draw_buffer(
                     &mut pixmap,
                     &mut self.font_system,

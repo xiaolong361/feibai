@@ -1,0 +1,7 @@
+[package]
+name = "feibai-japanese"
+version = "0.3.4"
+edition = "2024"
+
+[dependencies]
+feibai-core = { path = "../feibai-core" }

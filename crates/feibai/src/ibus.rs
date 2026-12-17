@@ -5,7 +5,7 @@ use zbus::object_server::SignalEmitter;
 use zbus::{connection, interface, zvariant};
 
 use feibai_core::{Candidate, EngineAction, Engine, KeyEvent, KeyState, Modifiers, log_error, log_info};
-use feibai_pinyin::PinyinEngine;
+use crate::multilingual::MultilingualEngine;
 
 // IBus GVariant helpers
 
@@ -29,10 +29,10 @@ fn ibus_attr_list() -> (String, HashMap<String, zvariant::OwnedValue>, Vec<zvari
     )
 }
 
-fn ibus_lookup_table(candidates: &[Candidate]) -> zvariant::Value<'static> {
+fn ibus_lookup_table(candidates: &[Candidate], selected: usize) -> zvariant::Value<'static> {
     // IBusLookupTable: (sa{sv}uubbiavav)
     let page_size: u32 = 9;
-    let cursor_pos: u32 = 0;
+    let cursor_pos = selected as u32;
     let cursor_visible: bool = true;
     let round: bool = false;
     let orientation: i32 = 1; // vertical
@@ -66,7 +66,7 @@ fn ibus_lookup_table(candidates: &[Candidate]) -> zvariant::Value<'static> {
 // IBus Engine implementation
 
 struct FeibaiEngine {
-    engine: Arc<Mutex<PinyinEngine>>,
+    engine: Arc<Mutex<MultilingualEngine>>,
 }
 
 #[interface(name = "org.freedesktop.IBus.Engine")]
@@ -82,6 +82,10 @@ impl FeibaiEngine {
         let is_release = (state & (1 << 30)) != 0;
         let is_shift = keyval == 0xffe1 || keyval == 0xffe2;
         if is_release && !is_shift {
+            if keyval == u32::from('j') || keyval == u32::from('J') {
+                let key_event = ibus_to_key_event(keyval, state, true);
+                self.engine.lock().await.process_key(&key_event);
+            }
             return Ok(false);
         }
 
@@ -102,7 +106,7 @@ impl FeibaiEngine {
                 }
                 EngineAction::UpdatePreedit(text) => {
                     let v = ibus_text(text);
-                    let cursor = text.len() as u32;
+                    let cursor = text.chars().count() as u32;
                     Self::update_preedit_text(
                         &emitter,
                         v.try_into().unwrap(),
@@ -114,11 +118,16 @@ impl FeibaiEngine {
                     .ok();
                     consumed = true;
                 }
-                EngineAction::UpdateCandidates(candidates) => {
+                EngineAction::UpdateCandidates(candidates)
+                | EngineAction::UpdateSelectedCandidates(candidates, _) => {
                     if candidates.is_empty() {
                         Self::hide_lookup_table(&emitter).await.ok();
                     } else {
-                        let v = ibus_lookup_table(candidates);
+                        let selected = match action {
+                            EngineAction::UpdateSelectedCandidates(_, selected) => *selected,
+                            _ => 0,
+                        };
+                        let v = ibus_lookup_table(candidates, selected);
                         Self::update_lookup_table(&emitter, v.try_into().unwrap(), true)
                             .await
                             .ok();
@@ -240,7 +249,7 @@ impl FeibaiService {
 // IBus Factory implementation
 
 struct FeibaiFactory {
-    engine: Arc<Mutex<PinyinEngine>>,
+    engine: Arc<Mutex<MultilingualEngine>>,
     engine_count: Arc<Mutex<u32>>,
     conn: connection::Connection,
 }
@@ -327,7 +336,7 @@ fn ibus_to_key_event(keyval: u32, state: u32, is_release: bool) -> KeyEvent {
     }
 }
 
-pub async fn run_ibus(engine: PinyinEngine) -> Result<(), Box<dyn std::error::Error>> {
+pub async fn run_ibus(engine: MultilingualEngine) -> Result<(), Box<dyn std::error::Error>> {
     log_info!("starting IBus engine mode");
 
     let addr = get_ibus_address().ok_or("cannot find IBus address. Is ibus-daemon running?")?;
@@ -366,12 +375,25 @@ pub async fn run_ibus(engine: PinyinEngine) -> Result<(), Box<dyn std::error::Er
 #[cfg(test)]
 mod tests {
     use super::*;
+    use feibai_pinyin::PinyinEngine;
     use futures_lite::future::block_on;
 
     const TEST_DICT: &str = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../data/dicts/feibai.base.dict.yaml"
     );
+
+    #[test]
+    fn lookup_table_uses_selected_candidate() {
+        let candidates = vec![
+            Candidate { text: "one".into(), comment: None },
+            Candidate { text: "two".into(), comment: None },
+        ];
+        let zvariant::Value::Structure(table) = ibus_lookup_table(&candidates, 1) else {
+            panic!("expected IBus lookup table structure");
+        };
+        assert!(matches!(&table.fields()[3], zvariant::Value::U32(1)));
+    }
 
     // ibus-daemon calls Destroy on the engine when the input context goes away.
     // The engine must unregister itself from the object server, otherwise every
@@ -388,7 +410,10 @@ mod tests {
             };
 
             let factory = FeibaiFactory {
-                engine: Arc::new(Mutex::new(PinyinEngine::from_files(&[TEST_DICT]).unwrap())),
+                engine: Arc::new(Mutex::new(MultilingualEngine::new(
+                    PinyinEngine::from_files(&[TEST_DICT]).unwrap(),
+                    "unused-japanese-dictionary".into(),
+                ))),
                 engine_count: Arc::new(Mutex::new(0)),
                 conn: conn.clone(),
             };
